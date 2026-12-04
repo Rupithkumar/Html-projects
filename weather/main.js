@@ -1,46 +1,52 @@
-const container = document.querySelector('.container');
-const search = document.querySelector('.search-box button');
-const weatherBox = document.querySelector('.weather-box');
-const weatherDetails = document.querySelector('.weather-details');
+const search = document.querySelector('.search-box');
+const statusMessage = document.querySelector('#status');
+let activeRequest;
 
-search.addEventListener('click', () => {
-    const APIKey = '6b6d00e333e31f7d4967cdbbf12219f5';
-    const city = document.querySelector('.search-box input').value;
-    
-    if (city === '') return;
-    
-    fetch(`https://api.openweathermap.org/data/2.5/weather?q=${city}&units=metric&appid=${APIKey}`)
-        .then(response => response.json())
-        .then(json => {
-            const image = document.querySelector('.weather-box img');
-            const temperature = document.querySelector('.weather-box .temperature');
-            const description = document.querySelector('.weather-box .description');
-            const humidity = document.querySelector('.weather-details .humidity span');
-            const wind = document.querySelector('.weather-details .wind span');
-            
-            switch (json.weather[0].main) {
-                case 'Clear':
-                    image.src = 'clear-removebg-preview.png';
-                    break;
-                case 'Rain':
-                    image.src = 'rain-removebg-preview.png';
-                    break;
-                case 'Snow':
-                    image.src = 'snow-removebg-preview.png';
-                    break;
-                case 'Clouds':
-                    image.src = 'cloud-removebg-preview.png';
-                    break;
-                case 'Mist':
-                    image.src = 'mist.png';
-                    break;
-                default:
-                    image.src = 'cloud-removebg-preview.png';
-            }
-            
-            temperature.innerHTML = `${parseInt(json.main.temp)}<span>°C</span>`;
-            description.innerHTML = `${json.weather[0].description}`;
-            humidity.innerHTML = `${json.main.humidity}%`;
-            wind.innerHTML = `${parseInt(json.wind.speed)} Km/h`;
+function weatherIcon(code) {
+    if (code === 0) return ['Clear', 'clear-removebg-preview.png'];
+    if (code <= 3) return ['Cloudy', 'cloud-removebg-preview.png'];
+    if (code === 45 || code === 48) return ['Fog', 'mist.png'];
+    if ([71, 73, 75, 77, 85, 86].includes(code)) return ['Snow', 'snow-removebg-preview.png'];
+    if (code >= 95) return ['Thunderstorm', 'rain-removebg-preview.png'];
+    return ['Precipitation', 'rain-removebg-preview.png'];
+}
+
+async function fetchJson(url, signal) {
+    const response = await fetch(url, {signal});
+    if (!response.ok) throw new Error('Weather service unavailable. Please try again.');
+    return response.json();
+}
+
+search.addEventListener('submit', async event => {
+    event.preventDefault();
+    const city = search.querySelector('input').value.trim();
+    if (!city) return;
+    activeRequest?.abort();
+    activeRequest = new AbortController();
+    const {signal} = activeRequest;
+    statusMessage.textContent = 'Looking up current conditions…';
+    const panels = document.querySelectorAll('.weather-box, .weather-details');
+    panels.forEach(panel => { panel.style.visibility = 'hidden'; });
+    try {
+        const query = new URLSearchParams({name: city, count: 1, language: 'en'});
+        const places = await fetchJson('https://geocoding-api.open-meteo.com/v1/search?' + query, signal);
+        const place = places.results?.[0];
+        if (!place) throw new Error('City not found. Try a nearby town.');
+        const params = new URLSearchParams({
+            latitude: place.latitude, longitude: place.longitude,
+            current: 'temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m',
+            wind_speed_unit: 'kmh'
         });
+        const {current} = await fetchJson('https://api.open-meteo.com/v1/forecast?' + params, signal);
+        const [description, icon] = weatherIcon(current.weather_code);
+        document.querySelector('.weather-box img').src = icon;
+        document.querySelector('.temperature').textContent = Math.round(current.temperature_2m) + ' °C';
+        document.querySelector('.description').textContent = description;
+        document.querySelector('.humidity span').textContent = current.relative_humidity_2m + '%';
+        document.querySelector('.wind span').textContent = Math.round(current.wind_speed_10m) + ' km/h';
+        statusMessage.textContent = [place.name, place.country].filter(Boolean).join(', ');
+        panels.forEach(panel => { panel.style.visibility = 'visible'; });
+    } catch (error) {
+        if (!signal.aborted) statusMessage.textContent = error.message;
+    }
 });
